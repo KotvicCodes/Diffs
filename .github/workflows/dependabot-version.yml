@@ -1,0 +1,43 @@
+name: Dependabot app version
+
+on:
+  pull_request:
+    paths: [package.json, package-lock.json]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-version-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bump:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the version to the Dependabot branch
+      actions: write # start CI for the pushed commit
+    env:
+      BASE_REF: ${{ github.base_ref }}
+      HEAD_REF: ${{ github.head_ref }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref }}
+      - name: Set the version one patch above the base branch
+        run: |
+          git fetch --depth=1 origin "$BASE_REF"
+          target=$(git show FETCH_HEAD:package.json | jq -er '.version | split(".") | .[2] |= (tonumber + 1 | tostring) | join(".")')
+          if [ "$(jq -r .version package.json)" = "$target" ]; then
+            echo "The version is already $target."
+            exit 0
+          fi
+          npm version "$target" --no-git-tag-version --ignore-scripts
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          # The marker lets Dependabot keep rebasing a branch that has this extra commit.
+          git commit -m 'chore: update package metadata [dependabot skip]' package.json package-lock.json
+          git push origin "HEAD:refs/heads/$HEAD_REF"
+          # Pushes made with the workflow token do not start CI on their own.
+          gh workflow run ci.yml --ref "$HEAD_REF"
